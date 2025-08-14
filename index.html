@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>ますけじゅーる</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --card-bg:#fff;
+  --border:#ccc;
+  --muted:#666;
+}
+body { font-family:sans-serif; margin:16px; }
+#app{ display:grid; grid-template-columns: 260px 1fr; gap:14px; align-items:start; }
+@media (max-width: 860px){
+  #app{ grid-template-columns: 1fr; }
+}
+
+/* 上部コントロール */
+#top-controls { margin-bottom:10px; display:flex; gap:10px; align-items:center; flex-wrap: wrap; font-size:12px; }
+#top-controls button { padding:4px 8px; font-size:12px; cursor:pointer; }
+.small { color:var(--muted); font-size:12px; }
+
+/* テンプレ領域 */
+#templatesPanel{ background:var(--card-bg); border:1px solid var(--border); border-radius:10px; padding:10px; position:sticky; top:8px; }
+#templatesHeader{ display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+#templateList{ display:flex; flex-wrap:wrap; gap:8px; }
+.template-chip{ user-select:none; border:1px solid var(--border); border-radius:999px; padding:6px 10px; font-size:12px; cursor:pointer; position:relative; }
+.template-chip .dot{ display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:middle; box-shadow:0 0 0 1px #9993 inset; }
+.template-chip:active{ transform:scale(0.98); }
+
+.template-action-box{ position:absolute; top:36px; left:0; background:#fff; border:1px solid #ccc; padding:6px; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.12); z-index:30; display:flex; gap:6px; }
+.template-action-box button{ padding:4px 8px; font-size:12px; cursor:pointer; }
+
+#placeHint{ display:none; margin-top:8px; padding:6px 8px; border:1px dashed #aaa; border-radius:8px; font-size:12px; background:#fffff2; }
+
+/* スケジュール表 */
+.wrapper{ overflow:auto; }
+.tableWrap{ min-width: 650px; }
+table { border-collapse: collapse; width:100%; table-layout: fixed; user-select:none; }
+th, td { border:1px solid #ccc; padding:0; text-align:center; height:20px; position:relative; font-size:10px; }
+th { background:#f0f0f0; position:sticky; top:0; z-index:1; }
+.time-col{ width:50px; position:sticky; left:0; background:#fafafa; z-index:2; }
+
+/* モーダル */
+.modal { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background: rgba(0,0,0,0.4); justify-content:center; align-items:center; padding:12px; }
+.modal-content { background:#fff; padding:15px; border-radius:10px; width:min(480px, 92vw); box-shadow:0 10px 24px rgba(0,0,0,.15); }
+.modal-content input, select { width:100%; margin-bottom:6px; padding:8px; font-size:13px; }
+.modal-actions{ display:flex; gap:8px; flex-wrap:wrap; }
+.color-picker { display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap; }
+.color-circle { width:22px; height:22px; border-radius:50%; border:2px solid #fff; cursor:pointer; box-shadow:0 0 0 1px #ccc; }
+.color-selected { outline:2px solid #000; }
+
+/* 印刷用 */
+@media print {
+  #top-controls, #templatesPanel, .modal { display:none !important; }
+  table, td, th {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+</style>
+</head>
+<body>
+
+<div id="top-controls">
+  <label>開始日: <input type="date" id="startDate"></label>
+  <button id="printBtn">印刷</button>
+  <button id="resetBtn">リセット</button>
+</div>
+
+<div id="app">
+  <!-- テンプレパネル -->
+  <aside id="templatesPanel">
+    <div id="templatesHeader">
+      <strong>予定</strong>
+      <button id="addTemplateBtn">予定追加</button>
+    </div>
+    <div id="templateList"></div>
+    <div id="placeHint">選択中</div>
+  </aside>
+
+  <!-- スケジュール -->
+  <section class="wrapper">
+    <div class="tableWrap">
+      <table id="schedule">
+        <thead>
+          <tr>
+            <th class="time-col">時間</th>
+            <th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th><th>日</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<!-- 予定編集モーダル -->
+<div class="modal" id="modal">
+  <div class="modal-content">
+    <h3 style="margin:0 0 8px 0;">予定</h3>
+    <input type="text" id="eventTitle" placeholder="予定名">
+    <div style="display:flex; gap:6px; align-items:center;">
+      <select id="startTime" style="flex:1"></select>
+      <span>〜</span>
+      <select id="endTime" style="flex:1"></select>
+    </div>
+    <div class="color-picker" id="colorPicker"></div>
+    <div class="modal-actions">
+      <button id="saveBtn">保存</button>
+      <button id="duplicateBtn">複製</button>
+      <button id="deleteBtn">削除</button>
+      <button id="closeBtn">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<!-- テンプレ追加モーダル -->
+<div class="modal" id="tplModal">
+  <div class="modal-content">
+    <h3 style="margin:0 0 8px 0;">テンプレ追加</h3>
+    <input type="text" id="tplName" placeholder="テンプレ名（例：日本史１コマ）">
+    <div class="color-picker" id="tplColorPicker"></div>
+    <div class="modal-actions">
+      <button id="tplSaveBtn">保存</button>
+      <button id="tplCloseBtn">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<script>
+
+// ====== 定数・要素参照 ======
+const tableBody=document.querySelector('#schedule tbody');
+const modal=document.getElementById('modal');
+const eventTitle=document.getElementById('eventTitle');
+const startTime=document.getElementById('startTime');
+const endTime=document.getElementById('endTime');
+const saveBtn=document.getElementById('saveBtn');
+const duplicateBtn=document.getElementById('duplicateBtn');
+const deleteBtn=document.getElementById('deleteBtn');
+const closeBtn=document.getElementById('closeBtn');
+const colorPicker=document.getElementById('colorPicker');
+const printBtn=document.getElementById('printBtn');
+const resetBtn=document.getElementById('resetBtn');
+const startDateInput=document.getElementById('startDate');
+
+// テンプレUI
+const templateList=document.getElementById('templateList');
+const placeHint=document.getElementById('placeHint');
+const addTemplateBtn=document.getElementById('addTemplateBtn');
+const tplModal=document.getElementById('tplModal');
+const tplName=document.getElementById('tplName');
+const tplColorPicker=document.getElementById('tplColorPicker');
+const tplSaveBtn=document.getElementById('tplSaveBtn');
+const tplCloseBtn=document.getElementById('tplCloseBtn');
+
+const days=["月","火","水","木","金","土","日"];
+const startHour=5;
+const endHour=23; // 23時まで
+let times=[];
+for(let h=startHour;h<=endHour;h++){
+  times.push(`${String(h).padStart(2,'0')}:00`);
+  if(h<endHour) times.push(`${String(h).padStart(2,'0')}:30`);
+}
+
+// 予定色パレット（既存5色）
+const EVENT_COLORS=["#FFCCCC","#CCFFCC","#CCCCFF","#FFFFCC","#FFCCFF"];
+
+// ====== 状態 ======
+let events=[];
+let selectedColor=EVENT_COLORS[0];
+let currentDay=0; // クリックしたセルで更新
+let currentEventId=null;
+let dragEvent=null, dragOffset=0, resizeMode=null;
+let pendingTemplate=null; // {title, color}
+
+// テンプレ
+const DEFAULT_TEMPLATES=[
+  { title:"数学１コマ" },
+  { title:"英語１コマ" },
+  { title:"テスト" },
+  { title:"自習" },
+  { title:"プール" },
+  { title:"ご飯" },
+  { title:"寝る" },
+  { title:"学校" },
+  { title:"休憩" },
+];
+let templates=[]; // {title, color}
+
+// ====== ユーティリティ ======
+function loadTemplates(){
+  const saved=localStorage.getItem('templates');
+  if(saved){
+    templates=JSON.parse(saved);
+  }else{
+    // 既定テンプレに色を割当（5色ローテ）
+    templates=DEFAULT_TEMPLATES.map((t,i)=>({ title:t.title, color:EVENT_COLORS[i % EVENT_COLORS.length] }));
+    localStorage.setItem('templates', JSON.stringify(templates));
+  }
+}
+function saveTemplates(){ localStorage.setItem('templates', JSON.stringify(templates)); }
+
+function renderTemplates(){
+  templateList.innerHTML='';
+  templates.forEach((tpl, idx)=>{
+    const chip=document.createElement('div');
+    chip.className='template-chip';
+    chip.dataset.index=idx;
+    chip.innerHTML=`<span class="dot" style="background:${tpl.color}"></span>${tpl.title}`;
+
+    // クリックでアクション（配置 or 削除）を選べる小さなボックスを出す
+    chip.addEventListener('click', (e)=>{
+      // 既に配置待ちならそのままキャンセル
+      removeAllActionBoxes();
+      const box=document.createElement('div');
+      box.className='template-action-box';
+      const placeBtn=document.createElement('button'); placeBtn.textContent='配置';
+      const delBtn=document.createElement('button'); delBtn.textContent='削除';
+      const cancelBtn=document.createElement('button'); cancelBtn.textContent='キャンセル';
+      box.appendChild(placeBtn); box.appendChild(delBtn); box.appendChild(cancelBtn);
+      chip.appendChild(box);
+
+      placeBtn.addEventListener('click', (ev)=>{ ev.stopPropagation(); startPlacement(tpl); removeAllActionBoxes(); });
+      delBtn.addEventListener('click', (ev)=>{ ev.stopPropagation(); if(confirm(`テンプレ「${tpl.title}」を削除しますか？`)){ templates.splice(idx,1); saveTemplates(); renderTemplates(); } });
+      cancelBtn.addEventListener('click', (ev)=>{ ev.stopPropagation(); removeAllActionBoxes(); });
+
+      // クリック以外の場所を押したら消す
+      setTimeout(()=>{ document.addEventListener('click', outsideClickHandler); }, 0);
+      function outsideClickHandler(ev){ if(!chip.contains(ev.target)){ removeAllActionBoxes(); document.removeEventListener('click', outsideClickHandler); } }
+    });
+
+    // 長押し対応（すぐに配置）
+    let pressTimer=null; let pressed=false;
+    const startPress=(e)=>{ pressed=false; pressTimer=setTimeout(()=>{ pressed=true; startPlacement(tpl); }, 450); };
+    const clearPress=()=>{ clearTimeout(pressTimer); };
+    chip.addEventListener('mousedown', startPress);
+    chip.addEventListener('touchstart', (e)=>{ e.preventDefault(); startPress(); }, {passive:false});
+    chip.addEventListener('mouseup', clearPress);
+    chip.addEventListener('mouseleave', clearPress);
+    chip.addEventListener('touchend', clearPress);
+
+    templateList.appendChild(chip);
+  });
+}
+function removeAllActionBoxes(){ document.querySelectorAll('.template-action-box').forEach(b=>b.remove()); }
+
+function startPlacement(tpl){
+  pendingTemplate={ title: tpl.title, color: tpl.color };
+  placeHint.style.display='block';
+}
+function endPlacement(){
+  pendingTemplate=null;
+  placeHint.style.display='none';
+}
+
+// ====== テーブル生成 ======
+function generateTable(){
+  tableBody.innerHTML='';
+  for(let t=0;t<times.length;t++){
+    const row=tableBody.insertRow();
+    const cellTime=row.insertCell(); cellTime.textContent=times[t]; cellTime.className='time-col';
+    for(let d=0;d<7;d++){
+      const cell=row.insertCell();
+      cell.dataset.day=d; cell.dataset.timeIndex=t;
+      cell.addEventListener('mousedown', e=>onCellMouseDown(e, cell));
+      cell.addEventListener('touchstart', e=>{ e.preventDefault(); onCellMouseDown(e.touches[0], cell); }, {passive:false});
+      // 配置モード中にセルタップでテンプレから新規予定
+      cell.addEventListener('click', ()=>{
+        if(pendingTemplate){
+          const day=parseInt(cell.dataset.day);
+          const tIndex=parseInt(cell.dataset.timeIndex);
+          // 初期60分（2コマ）確保。ただし枠を超えないように
+          const start=tIndex;
+          const end=Math.min(times.length-1, tIndex+1);
+          events.push({ id:Date.now()+Math.random(), day, start, end, title:pendingTemplate.title, color:pendingTemplate.color });
+          localStorage.setItem('events', JSON.stringify(events));
+          drawEvents();
+          endPlacement();
+        }
+      });
+    }
+  }
+  drawEvents();
+}
+
+// 時刻セレクト生成
+function buildTimeOptions(){
+  startTime.innerHTML=''; endTime.innerHTML='';
+  times.forEach(time=>{
+    const o1=document.createElement('option'); o1.value=time; o1.textContent=time; startTime.appendChild(o1);
+    const o2=document.createElement('option'); o2.value=time; o2.textContent=time; endTime.appendChild(o2);
+  });
+}
+
+// カラーピッカー生成（予定用）
+function buildEventColorPicker(){
+  colorPicker.innerHTML='';
+  EVENT_COLORS.forEach(col=>{
+    const c=document.createElement('div');
+    c.className='color-circle'; c.style.background=col; c.dataset.color=col;
+    c.addEventListener('click', ()=>{
+      selectedColor=col;
+      [...colorPicker.children].forEach(x=>x.classList.remove('color-selected'));
+      c.classList.add('color-selected');
+    });
+    colorPicker.appendChild(c);
+  });
+}
+
+// カラーピッカー生成（テンプレ追加用）
+function buildTplColorPicker(){
+  tplColorPicker.innerHTML='';
+  EVENT_COLORS.forEach(col=>{
+    const c=document.createElement('div');
+    c.className='color-circle'; c.style.background=col; c.dataset.color=col;
+    c.addEventListener('click', ()=>{
+      [...tplColorPicker.children].forEach(x=>x.classList.remove('color-selected'));
+      c.classList.add('color-selected');
+      tplColorPicker.dataset.selected=col;
+    });
+    tplColorPicker.appendChild(c);
+  });
+  // デフォ選択
+  tplColorPicker.children[0]?.classList.add('color-selected');
+  tplColorPicker.dataset.selected=EVENT_COLORS[0];
+}
+
+// ====== モーダル操作（予定） ======
+function openModal(ev){
+  currentEventId=ev?.id||null;
+  if(ev){
+    eventTitle.value=ev.title;
+    startTime.value=times[ev.start];
+    endTime.value=times[ev.end];
+    selectedColor=ev.color;
+  }else{
+    eventTitle.value=''; startTime.value=times[0]; endTime.value=times[0]; selectedColor=EVENT_COLORS[0];
+  }
+  // 色選択反映
+  [...colorPicker.children].forEach(x=>x.classList.toggle('color-selected', x.dataset.color===selectedColor));
+  deleteBtn.style.display=ev?'inline-block':'none';
+  duplicateBtn.style.display=ev?'inline-block':'none';
+  modal.style.display='flex';
+}
+
+saveBtn.addEventListener('click', ()=>{
+  const title=eventTitle.value.trim();
+  const start=times.indexOf(startTime.value);
+  const end=times.indexOf(endTime.value);
+  if(title===''||start===-1||end===-1||end<start){ alert('入力不正'); return; }
+  if(currentEventId!==null){
+    events=events.map(ev=>ev.id===currentEventId?{...ev, start,end,title,color:selectedColor}:ev);
+  }else{
+    events.push({id:Date.now(), day:currentDay, start,end,title,color:selectedColor});
+  }
+  localStorage.setItem('events', JSON.stringify(events));
+  modal.style.display='none';
+  generateTable();
+});
+
+duplicateBtn.addEventListener('click', ()=>{
+  if(currentEventId!==null){
+    const ev=events.find(ev=>ev.id===currentEventId);
+    if(ev){
+      const copy={...ev, id:Date.now()+1};
+      events.push(copy);
+      localStorage.setItem('events', JSON.stringify(events));
+      modal.style.display='none';
+      generateTable();
+    }
+  }
+});
+
+deleteBtn.addEventListener('click', ()=>{
+  if(currentEventId!==null){
+    events=events.filter(ev=>ev.id!==currentEventId);
+    localStorage.setItem('events', JSON.stringify(events));
+    modal.style.display='none';
+    generateTable();
+  }
+});
+
+closeBtn.addEventListener('click', ()=>modal.style.display='none');
+modal.addEventListener('click', e=>{if(e.target===modal) modal.style.display='none';});
+
+// ====== 描画 ======
+function drawEvents(){
+  generateTableWithoutEvents();
+  events.forEach(ev=>{
+    for(let i=ev.start;i<=ev.end;i++){
+      const cell=tableBody.rows[i]?.cells[ev.day+1];
+      if(!cell) continue;
+      cell.style.backgroundColor=ev.color;
+      cell.style.borderTop=(i===ev.start)?'1px solid #ccc':'0';
+      cell.style.borderBottom=(i===ev.end)?'1px solid #ccc':'0';
+      cell.textContent='';
+    }
+    const mid=Math.floor((ev.start+ev.end)/2);
+    const cell=tableBody.rows[mid]?.cells[ev.day+1];
+    if(!cell) return;
+    cell.textContent=ev.title;
+    cell.style.cursor='pointer';
+    // タイトルクリックでモーダル
+    cell.onclick=(e)=>{
+      currentDay=ev.day;
+      openModal(ev);
+      e.stopPropagation();
+    };
+  });
+}
+function generateTableWithoutEvents(){
+  for(let t=0;t<times.length;t++){
+    for(let d=0;d<7;d++){
+      const cell=tableBody.rows[t].cells[d+1];
+      cell.style.backgroundColor='';
+      cell.style.borderTop='1px solid #ccc';
+      cell.style.borderBottom='1px solid #ccc';
+      cell.textContent='';
+      cell.style.cursor='default';
+      cell.onclick=null;
+    }
+  }
+}
+
+// ====== リセット・印刷 ======
+resetBtn.addEventListener('click', ()=>{
+  if(!confirm('消しますよ')) return;
+  events=[]; 
+  localStorage.removeItem('events'); 
+  localStorage.removeItem('startDate');
+  // 既定テンプレは維持、ユーザー追加は残す仕様
+  generateTable();
+  // ヘッダ曜日も初期化
+  const ths=document.querySelectorAll('#schedule thead th');
+  for(let i=0;i<7;i++) ths[i+1].textContent=days[i];
+  startDateInput.value='';
+});
+
+printBtn.addEventListener('click', ()=>window.print());
+
+function updateStartDateHeader(dateStr){
+  const sd=new Date(dateStr);
+  if(isNaN(sd)) return;
+  localStorage.setItem('startDate', dateStr);
+  const ths=document.querySelectorAll('#schedule thead th');
+  for(let i=0;i<7;i++){
+    const d=new Date(sd); d.setDate(sd.getDate()+i);
+    const label=`${d.getMonth()+1}/${d.getDate()} ${days[i]}`;
+    ths[i+1].textContent = label;
+  }
+}
+startDateInput.addEventListener('change', ()=>updateStartDateHeader(startDateInput.value));
+
+// ====== ドラッグ・伸縮 ======
+function onCellMouseDown(e, cell){
+  const day=parseInt(cell.dataset.day);
+  const tIndex=parseInt(cell.dataset.timeIndex);
+  currentDay=day;
+
+  // 配置モード中なら通常ドラッグは無効、クリックで処理する
+  if(pendingTemplate){ return; }
+
+  dragEvent=events.find(ev=>ev.day===day && tIndex>=ev.start && tIndex<=ev.end);
+
+  if(dragEvent){
+    // タイトル部分以外でのみドラッグ
+    const rect=cell.getBoundingClientRect();
+    const y=e.clientY-rect.top;
+    const x=e.clientX-rect.left;
+    const textWidth=cell.offsetWidth*0.8;
+    if(cell.textContent && y>0 && y<cell.offsetHeight && x<textWidth){
+      dragEvent=null; // タイトルクリックはモーダル
+      return;
+    }
+  }
+
+  if(!dragEvent){ //空セルなら新規（モーダル）
+    openModal({id:null,day,start:tIndex,end:tIndex,title:'',color:EVENT_COLORS[0]});
+    return;
+  }
+
+  const rect=cell.getBoundingClientRect();
+  const y=e.clientY-rect.top;
+  const x=e.clientX-rect.left;
+
+  if(x>cell.offsetWidth-20 && y<10) resizeMode='top';
+  else if(x>cell.offsetWidth-20 && y>cell.offsetHeight-10) resizeMode='bottom';
+  else resizeMode='move';
+  dragOffset=tIndex-dragEvent.start;
+
+  document.addEventListener('mousemove', onMouseMove);
+  document.addEventListener('mouseup', onMouseUp);
+  document.addEventListener('touchmove', touchMoveHandler, {passive:false});
+  document.addEventListener('touchend', onMouseUp);
+  e.preventDefault();
+}
+
+function touchMoveHandler(e){ e.preventDefault(); onMouseMove(e.touches[0]); }
+
+function onMouseMove(e){
+  if(!dragEvent) return;
+  const tableRect=tableBody.getBoundingClientRect();
+  const rowHeight=tableBody.rows[0].cells[0].offsetHeight;
+  // 正しい列幅（左端の時間列ではなくデータ列）を使う
+  const colCell = tableBody.rows[0].cells[1];
+  const colWidth = colCell ? colCell.offsetWidth : 100;
+  const tIndex = Math.floor((e.clientY - tableRect.top) / rowHeight);
+  const dIndex = Math.floor((e.clientX - tableRect.left) / colWidth) - 1;
+
+  if(resizeMode==='move'){
+    if(dIndex>=0 && dIndex<7) dragEvent.day=dIndex;
+    let newStart=tIndex-dragOffset;
+    let duration=dragEvent.end-dragEvent.start;
+    newStart=Math.max(0,newStart);
+    newStart=Math.min(times.length-1-duration,newStart);
+    dragEvent.start=newStart;
+    dragEvent.end=newStart+duration;
+  } else if(resizeMode==='top'){
+    dragEvent.start=Math.max(0, Math.min(dragEvent.end-1, tIndex));
+  } else if(resizeMode==='bottom'){
+    dragEvent.end=Math.min(times.length-1, Math.max(dragEvent.start+1, tIndex));
+  }
+  drawEvents();
+}
+
+function onMouseUp(e){
+  dragEvent=null; resizeMode=null;
+  localStorage.setItem('events', JSON.stringify(events));
+  document.removeEventListener('mousemove', onMouseMove);
+  document.removeEventListener('mouseup', onMouseUp);
+  document.removeEventListener('touchmove', touchMoveHandler);
+  document.removeEventListener('touchend', onMouseUp);
+}
+
+// ====== テンプレ追加モーダル ======
+addTemplateBtn.addEventListener('click', ()=>{
+  tplName.value='';
+  buildTplColorPicker();
+  tplModal.style.display='flex';
+});
+
+tplSaveBtn.addEventListener('click', ()=>{
+  const name=tplName.value.trim();
+  const color=tplColorPicker.dataset.selected || EVENT_COLORS[0];
+  if(!name){ alert('なんていう予定なの？'); return; }
+  templates.push({ title:name, color });
+  saveTemplates();
+  renderTemplates();
+  tplModal.style.display='none';
+});
+
+tplCloseBtn.addEventListener('click', ()=> tplModal.style.display='none');
+
+tplModal.addEventListener('click', (e)=>{ if(e.target===tplModal) tplModal.style.display='none'; });
+
+// ====== 初期化 ======
+function init(){
+  // 予定読み込み
+  const savedEvents=localStorage.getItem('events');
+  if(savedEvents) events=JSON.parse(savedEvents);
+
+  // テンプレ読み込み
+  loadTemplates();
+  renderTemplates();
+
+  // 開始日
+  const savedStart=localStorage.getItem('startDate');
+  if(savedStart) { startDateInput.value=savedStart; updateStartDateHeader(savedStart); }
+
+  // ピッカー・テーブル
+  buildTimeOptions();
+  buildEventColorPicker();
+  generateTable();
+}
+
+window.addEventListener('load', init);
+</script>
+</body>
+</html>
